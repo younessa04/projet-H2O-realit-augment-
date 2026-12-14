@@ -190,13 +190,13 @@ namespace ReactifLimitant
             int fO = rm.Plateau != null ? rm.Plateau.FreeOCount : 0;
 
             bool insideLab = rm.LabEnvironment != null && rm.LabEnvironment.IsInsideLab;
-            string modeTag = insideLab ? "[LABO 3D]" : "[AR ML2]";
+            string modeTag = insideLab ? "[LABO 3D]" : "[PASSTHROUGH AR]";
 
             if (headerText != null)
                 headerText.text = $"{modeTag}  2 H<sub>2</sub> + O<sub>2</sub> -> 2 H<sub>2</sub>O   (Stock initial : {rm.CurrentInitialH2} H<sub>2</sub>, {rm.CurrentInitialO2} O<sub>2</sub>)";
 
             if (toggleLabModeButtonText != null)
-                toggleLabModeButtonText.text = insideLab ? "Mode AR (ML2)" : "Entrer Labo 3D";
+                toggleLabModeButtonText.text = insideLab ? "Passthrough AR" : "Entrer Labo 3D";
 
             if (bowlH2CountText != null)
             {

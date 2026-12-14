@@ -1,9 +1,6 @@
 using UnityEngine;
 using UnityEngine.XR;
 using UnityEngine.XR.ARFoundation;
-using UnityEngine.XR.OpenXR;
-using UnityEngine.XR.OpenXR.NativeTypes;
-using MagicLeap.OpenXR.Features;
 
 namespace ReactifLimitant
 {
@@ -137,7 +134,7 @@ namespace ReactifLimitant
             if (portalLabel != null)
             {
                 portalLabel.SetText(insideLab
-                    ? "SORTIE -> MODE AR (ML2)\n(Traversez pour revenir dans votre salle)"
+                    ? "SORTIE -> PASSTHROUGH AR\n(Traversez pour revenir dans votre salle)"
                     : "PORTAIL LABO CHIMIE 3D\n(Avancez aux manettes / ZQSD ou cliquez ici)");
             }
 
@@ -147,10 +144,9 @@ namespace ReactifLimitant
                 xrCamera.backgroundColor = insideLab ? labBackgroundColor : new Color(0f, 0f, 0f, 0f);
             }
 
-            ConfigureMagicLeapDimmer(insideLab);
-
             if (arCameraManager != null)
             {
+                // Disable ARCameraManager in 3D Lab mode to turn off Passthrough cleanly per Meta OpenXR docs
                 arCameraManager.enabled = !insideLab;
             }
 
@@ -158,17 +154,6 @@ namespace ReactifLimitant
                 feedback.PlayLabTransition();
 
             reactionManager?.NotifyStateChanged();
-        }
-
-        private static void ConfigureMagicLeapDimmer(bool insideLab)
-        {
-            if (!XRSettings.isDeviceActive || OpenXRSettings.Instance == null) return;
-            var renderExt = OpenXRSettings.Instance.GetFeature<MagicLeapRenderingExtensionsFeature>();
-            if (renderExt == null || !renderExt.enabled) return;
-
-            renderExt.BlendMode = XrEnvironmentBlendMode.AlphaBlend;
-            renderExt.GlobalDimmerEnabled = insideLab;
-            renderExt.GlobalDimmerValue = insideLab ? 1.0f : 0.0f;
         }
     }
 }
