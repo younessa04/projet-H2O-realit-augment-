@@ -57,6 +57,25 @@ namespace ReactifLimitant
         public bool IsAutoBatchRunning { get; private set; }
         public int CurrentInitialH2 => initialH2Count;
         public int CurrentInitialO2 => initialO2Count;
+        public int Score { get; private set; }
+        public int ManualWaterCount { get; private set; }
+        public int ChallengeIndex { get; private set; }
+        public string ActiveInfoTitle { get; private set; }
+        public string ActiveInfoBody { get; private set; }
+        public bool HasActiveInfoBanner => !string.IsNullOrEmpty(ActiveInfoTitle) && Time.unscaledTime < _infoBannerExpireTime;
+
+        private float _infoBannerExpireTime;
+
+        private static readonly (int h2, int o2, string label)[] ChallengeScenarios =
+        {
+            (6, 4, "Défi 1: 6 H<sub>2</sub> + 4 O<sub>2</sub>"),
+            (6, 2, "Défi 2: 6 H<sub>2</sub> + 2 O<sub>2</sub>"),
+            (4, 2, "Défi 3: 4 H<sub>2</sub> + 2 O<sub>2</sub>"),
+            (5, 3, "Défi 4: 5 H<sub>2</sub> + 3 O<sub>2</sub>")
+        };
+
+        public string CurrentChallengeLabel => ChallengeScenarios[Mathf.Clamp(ChallengeIndex, 0, ChallengeScenarios.Length - 1)].label;
+        public string NextChallengeLabel => ChallengeScenarios[(ChallengeIndex + 1) % ChallengeScenarios.Length].label;
 
         // Total molecule-equivalents across the entire lab (for PredictionSystem)
         public int TotalEquivalentH2 => (conservationTracker != null ? conservationTracker.InitialHAtoms : initialH2Count * 2) / 2;
@@ -143,7 +162,45 @@ namespace ReactifLimitant
         {
             initialH2Count = Mathf.Clamp(h2Count, 0, 12);
             initialO2Count = Mathf.Clamp(o2Count, 0, 12);
+            for (int i = 0; i < ChallengeScenarios.Length; i++)
+            {
+                if (ChallengeScenarios[i].h2 == initialH2Count && ChallengeScenarios[i].o2 == initialO2Count)
+                {
+                    ChallengeIndex = i;
+                    break;
+                }
+            }
             ResetReaction();
+        }
+
+        public void CycleChallengeScenario()
+        {
+            ChallengeIndex = (ChallengeIndex + 1) % ChallengeScenarios.Length;
+            var next = ChallengeScenarios[ChallengeIndex];
+            LoadScenario(next.h2, next.o2);
+        }
+
+        public void AddScore(int delta)
+        {
+            Score = Mathf.Max(0, Score + delta);
+            uiManager?.RefreshUI(this);
+        }
+
+        public void NotifyWaterPlacedManually(Vector3 bowlWorldPos)
+        {
+            ManualWaterCount++;
+            Score += 10;
+            feedback?.PlayWaterPlacedInBowl(bowlWorldPos);
+            EvaluateReactionState();
+        }
+
+        public void NotifyEquipmentInspected(string title, string detail)
+        {
+            ActiveInfoTitle = title;
+            ActiveInfoBody = detail;
+            _infoBannerExpireTime = Time.unscaledTime + 7.5f;
+            feedback?.PlayEquipmentInspect();
+            uiManager?.RefreshUI(this);
         }
 
         public void ResetReaction()
@@ -272,7 +329,18 @@ namespace ReactifLimitant
         public void OnWaterMoleculeFormed(MoleculeController water)
         {
             if (water == null || bowlProductsH2O == null) return;
-            StartCoroutine(ArcWaterToProductBowlCoroutine(water));
+            if (IsAutoBatchRunning)
+            {
+                StartCoroutine(ArcWaterToProductBowlCoroutine(water));
+            }
+            else
+            {
+                // Manual synthesis: keep H2O on the plateau so the user grabs and places it in the H2O bowl.
+                water.SetAnimating(false);
+                water.SetGrabbable(true);
+                water.GlideTo(water.transform.position, water.transform.rotation, 10f);
+                EvaluateReactionState();
+            }
         }
 
         private IEnumerator ArcWaterToProductBowlCoroutine(MoleculeController water)
@@ -324,7 +392,8 @@ namespace ReactifLimitant
             bool canMakeAnotherH2O = remHAtoms >= 2 && remOAtoms >= 1;
             bool canMakeFullBatch = remHAtoms >= 4 && remOAtoms >= 2;
 
-            if (productsCount > 0 && !canMakeAnotherH2O && !canMakeFullBatch)
+            bool noPendingWater = plateau == null || plateau.PendingH2OCount == 0;
+            if (productsCount > 0 && noPendingWater && !canMakeAnotherH2O && !canMakeFullBatch)
             {
                 if (remHAtoms == 0 && remOAtoms == 0)
                 {

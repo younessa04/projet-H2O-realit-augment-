@@ -20,6 +20,8 @@ namespace ReactifLimitant
         private AudioClip _limitingAlertClip;
         private AudioClip _softTickClip;
         private AudioClip _labTransitionClip;
+        private AudioClip _waterPlacedClip;
+        private AudioClip _inspectClip;
 
         private void Awake()
         {
@@ -72,6 +74,23 @@ namespace ReactifLimitant
         {
             if (audioSource != null && _labTransitionClip != null)
                 audioSource.PlayOneShot(_labTransitionClip, 0.8f);
+        }
+
+        public void PlayWaterPlacedInBowl(Vector3 worldPos)
+        {
+            if (waterGlowParticles != null)
+            {
+                waterGlowParticles.transform.position = worldPos;
+                waterGlowParticles.Play();
+            }
+            if (audioSource != null && _waterPlacedClip != null)
+                audioSource.PlayOneShot(_waterPlacedClip, 0.85f);
+        }
+
+        public void PlayEquipmentInspect()
+        {
+            if (audioSource != null && _inspectClip != null)
+                audioSource.PlayOneShot(_inspectClip, 0.65f);
         }
 
         public void FlashRenderer(Renderer targetRenderer, Color flashColor, Color restoreColor, float duration = 0.25f)
@@ -160,6 +179,32 @@ namespace ReactifLimitant
             }
             _labTransitionClip = AudioClip.Create("SFX_LabTransition", transLen, 1, sr, false);
             _labTransitionClip.SetData(transData, 0);
+
+            // 6. Bright sparkling drop chime when placing H2O into Products bowl (G5 -> C6)
+            int dropLen = (int)(sr * 0.28f);
+            float[] dropData = new float[dropLen];
+            for (int i = 0; i < dropLen; i++)
+            {
+                float t = (float)i / sr;
+                float f = t < 0.09f ? 783.99f : 1046.50f;
+                float env = Mathf.Exp(-(t < 0.09f ? t : t - 0.09f) * 14f);
+                dropData[i] = Mathf.Clamp(Mathf.Sin(2f * Mathf.PI * f * t) * env * 0.65f, -1f, 1f);
+            }
+            _waterPlacedClip = AudioClip.Create("SFX_WaterPlaced", dropLen, 1, sr, false);
+            _waterPlacedClip.SetData(dropData, 0);
+
+            // 7. Crisp sci-fi inspection ping (E5 -> B5)
+            int inspLen = (int)(sr * 0.16f);
+            float[] inspData = new float[inspLen];
+            for (int i = 0; i < inspLen; i++)
+            {
+                float t = (float)i / sr;
+                float f = t < 0.06f ? 659.25f : 987.77f;
+                float env = Mathf.Exp(-t * 20f);
+                inspData[i] = Mathf.Clamp(Mathf.Sin(2f * Mathf.PI * f * t) * env * 0.5f, -1f, 1f);
+            }
+            _inspectClip = AudioClip.Create("SFX_Inspect", inspLen, 1, sr, false);
+            _inspectClip.SetData(inspData, 0);
         }
     }
 }

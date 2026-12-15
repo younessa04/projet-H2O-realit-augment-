@@ -116,9 +116,22 @@ namespace ReactifLimitant
             predictionVerdictText = predVerdictTxt;
         }
 
+        private bool _hadActiveInfoBanner;
+
         private void Awake()
         {
             BindListeners();
+        }
+
+        private void Update()
+        {
+            if (reactionManager == null) return;
+            bool active = reactionManager.HasActiveInfoBanner;
+            if (_hadActiveInfoBanner && !active)
+            {
+                _hadActiveInfoBanner = false;
+                RefreshUI(reactionManager);
+            }
         }
 
         private void BindListeners()
@@ -139,7 +152,7 @@ namespace ReactifLimitant
                 resetButton.onClick.AddListener(() => reactionManager?.LoadScenario(6, 4));
 
             if (preset6H22O2Button != null)
-                preset6H22O2Button.onClick.AddListener(() => reactionManager?.LoadScenario(6, 2));
+                preset6H22O2Button.onClick.AddListener(() => reactionManager?.CycleChallengeScenario());
 
             if (toggleLabModeButton != null)
                 toggleLabModeButton.onClick.AddListener(() => reactionManager?.LabEnvironment?.ToggleLabMode());
@@ -188,15 +201,26 @@ namespace ReactifLimitant
             int pO2 = rm.Plateau != null ? rm.Plateau.IntactO2Count : 0;
             int fH = rm.Plateau != null ? rm.Plateau.FreeHCount : 0;
             int fO = rm.Plateau != null ? rm.Plateau.FreeOCount : 0;
+            int pendingWater = rm.Plateau != null ? rm.Plateau.PendingH2OCount : 0;
 
             bool insideLab = rm.LabEnvironment != null && rm.LabEnvironment.IsInsideLab;
-            string modeTag = insideLab ? "[LABO 3D]" : "[PASSTHROUGH AR]";
+            string modeTag = insideLab ? "[LABO 3D]" : "[AR Quest 3]";
+            string accTag = rm.Prediction != null && rm.Prediction.TotalPredictions > 0
+                ? $" · Quiz {rm.Prediction.CorrectPredictions}/{rm.Prediction.TotalPredictions}"
+                : string.Empty;
 
             if (headerText != null)
-                headerText.text = $"{modeTag}  2 H<sub>2</sub> + O<sub>2</sub> -> 2 H<sub>2</sub>O   (Stock initial : {rm.CurrentInitialH2} H<sub>2</sub>, {rm.CurrentInitialO2} O<sub>2</sub>)";
+                headerText.text = $"{modeTag}  2 H<sub>2</sub> + O<sub>2</sub> -> 2 H<sub>2</sub>O  ({rm.CurrentChallengeLabel})   |   Score : <b>{rm.Score} pts</b>{accTag}";
+
+            if (preset6H22O2Button != null)
+            {
+                var btnLabel = preset6H22O2Button.GetComponentInChildren<TextMeshProUGUI>();
+                if (btnLabel != null)
+                    btnLabel.text = $"Défi {(rm.ChallengeIndex + 1)}/4 -> Suivant";
+            }
 
             if (toggleLabModeButtonText != null)
-                toggleLabModeButtonText.text = insideLab ? "Passthrough AR" : "Entrer Labo 3D";
+                toggleLabModeButtonText.text = insideLab ? "Mode AR (Quest 3)" : "Entrer Labo 3D";
 
             if (bowlH2CountText != null)
             {
@@ -207,7 +231,8 @@ namespace ReactifLimitant
 
             if (plateauCountText != null)
             {
-                plateauCountText.text = $"<b>Plateau Central</b>\nMolécules : {pH2} H<sub>2</sub>, {pO2} O<sub>2</sub>\nAtomes libres : {fH} H, {fO} O";
+                string pendingLine = pendingWater > 0 ? $"\n<color=#4ADE80>Prêt à déposer : {pendingWater} H<sub>2</sub>O</color>" : string.Empty;
+                plateauCountText.text = $"<b>Plateau Central</b>\nMolécules : {pH2} H<sub>2</sub>, {pO2} O<sub>2</sub>\nAtomes libres : {fH} H, {fO} O{pendingLine}";
             }
 
             if (bowlO2CountText != null)
@@ -227,16 +252,25 @@ namespace ReactifLimitant
                 conservationText.text = rm.ConservationTracker.BuildSummaryText();
             }
 
-            UpdateAlertBanner(rm, h2, o2, h2o);
+            UpdateAlertBanner(rm, h2, o2, h2o, pH2, pO2, fH, fO, pendingWater);
             UpdatePredictionPanel(rm);
 
             if (autoBatchButton != null)
                 autoBatchButton.interactable = !rm.IsAutoBatchRunning;
         }
 
-        private void UpdateAlertBanner(ReactionManager rm, int h2, int o2, int h2o)
+        private void UpdateAlertBanner(ReactionManager rm, int h2, int o2, int h2o, int pH2, int pO2, int fH, int fO, int pendingWater)
         {
             if (alertBannerBackground == null || alertBannerText == null) return;
+
+            if (rm.HasActiveInfoBanner)
+            {
+                _hadActiveInfoBanner = true;
+                alertBannerBackground.color = new Color(0.08f, 0.34f, 0.56f, 0.94f);
+                alertBannerText.text = $"<b>{rm.ActiveInfoTitle}</b> — {rm.ActiveInfoBody}";
+                return;
+            }
+            _hadActiveInfoBanner = false;
 
             switch (rm.CurrentStatus)
             {
@@ -254,7 +288,22 @@ namespace ReactifLimitant
                     break;
                 default:
                     alertBannerBackground.color = ColNormalBanner;
-                    alertBannerText.text = "Saisissez H<sub>2</sub> et O<sub>2</sub> vers le Plateau Central, cassez les liaisons (O=O, H-H), puis rapprochez 2 H + 1 O (ou lancez Lot Auto).";
+                    if (pendingWater > 0)
+                    {
+                        alertBannerText.text = "[Étape 4/4] H<sub>2</sub>O (104.5°) formée sur le plateau ! Saisissez-la et déposez-la dans le <b>Bol Produits</b> (+10 pts).";
+                    }
+                    else if (fH >= 2 && fO >= 1)
+                    {
+                        alertBannerText.text = "[Étape 3/4] Rapprochez <b>2 atomes H</b> et <b>1 atome O</b> sur le Plateau pour assembler une molécule H<sub>2</sub>O.";
+                    }
+                    else if (pH2 > 0 || pO2 > 0)
+                    {
+                        alertBannerText.text = "[Étape 2/4] Cliquez sur <b>Casser O<sub>2</sub>/H<sub>2</sub></b> pour rompre les liaisons et libérer les atomes.";
+                    }
+                    else
+                    {
+                        alertBannerText.text = "[Étape 1/4] Saisissez H<sub>2</sub> et O<sub>2</sub> vers le Plateau Central (ou cliquez <b>Lot Auto</b> pour une démonstration).";
+                    }
                     break;
             }
         }

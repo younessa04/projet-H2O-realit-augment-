@@ -8,6 +8,11 @@
 /[Uu]serSettings/
 /[Mm]emoryCaptures/
 /[Rr]ecordings/
+/.utmp/
+/[Aa]ssets/XR/Temp/
+/[Aa]ssets/XR/Temp.meta
+/[Aa]ssets/Resources/PerformanceTestRun*
+/[Aa]ssets/Resources.meta
 
 # Never ignore Asset meta data
 !/[Aa]ssets/**/*.meta

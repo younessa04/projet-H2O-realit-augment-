@@ -189,9 +189,12 @@ namespace ReactifLimitant
             BowlContainer matchingBowl = rm.GetBowlForSpecies(species);
             if (matchingBowl != null && matchingBowl.IsWithinBowlZone(transform.position))
             {
+                bool newlyPlacedWater = species == MoleculeSpecies.H2O && CurrentBowl != matchingBowl;
+                if (species == MoleculeSpecies.H2O) plateau?.UnregisterPendingWater(this);
                 if (CurrentPlateau != null) CurrentPlateau.RemoveIntactMolecule(this);
                 if (CurrentBowl != null && CurrentBowl != matchingBowl) CurrentBowl.RemoveMolecule(this);
                 matchingBowl.AddMolecule(this);
+                if (newlyPlacedWater) rm.NotifyWaterPlacedManually(matchingBowl.transform.position);
                 return;
             }
 
@@ -203,6 +206,11 @@ namespace ReactifLimitant
             else if (CurrentBowl != null)
             {
                 CurrentBowl.RefreshLayout();
+            }
+            else if (species == MoleculeSpecies.H2O && plateau != null)
+            {
+                // Keep unplaced H2O on the plateau until the user drops it inside the H2O bowl.
+                GlideTo(plateau.transform.position + Vector3.up * 0.085f, transform.rotation, 8f);
             }
             else if (matchingBowl != null)
             {

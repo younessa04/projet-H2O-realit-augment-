@@ -14,6 +14,7 @@ namespace ReactifLimitant
         [SerializeField] private string researcherName = "Dr. Youssef";
         [SerializeField] private string roleTitle = "Chimie Organique";
         [SerializeField, TextArea(2, 3)] private string tipText = "Approchez la paillasse centrale pour casser O=O et H-H !";
+        [SerializeField] private string[] extraTips;
 
         [Header("Rig Parts")]
         [SerializeField] private Transform bodyRoot;
@@ -33,6 +34,34 @@ namespace ReactifLimitant
 
         private Vector3 _baseBodyLocalPos;
         private Quaternion _baseHeadRot;
+        private int _tipIndex;
+        private float _greetTimer;
+
+        public string ResearcherName => researcherName;
+
+        public string CurrentTip
+        {
+            get
+            {
+                if (extraTips == null || extraTips.Length == 0) return tipText;
+                int total = 1 + extraTips.Length;
+                int idx = ((_tipIndex % total) + total) % total;
+                return idx == 0 ? tipText : extraTips[idx - 1];
+            }
+        }
+
+        public void SetExtraTips(string[] tips)
+        {
+            extraTips = tips;
+        }
+
+        public void Interact()
+        {
+            int total = 1 + (extraTips != null ? extraTips.Length : 0);
+            if (total > 1) _tipIndex = (_tipIndex + 1) % total;
+            _greetTimer = 1.6f;
+            ReactionManager.Instance?.NotifyEquipmentInspected($"{researcherName} ({roleTitle})", $"« {CurrentTip} »");
+        }
         private float _phaseOffset;
         private bool _goingToB = true;
         private float _pauseTimer;
@@ -130,7 +159,17 @@ namespace ReactifLimitant
                 if (leftArmTransform != null)
                     leftArmTransform.localRotation = Quaternion.Euler(-32f + Mathf.Sin(t * 1.6f) * 4f, 12f, 8f);
                 if (rightArmTransform != null)
-                    rightArmTransform.localRotation = Quaternion.Euler(-18f + Mathf.Cos(t * 1.4f) * 6f, -8f, -8f);
+                {
+                    if (_greetTimer > 0f)
+                    {
+                        _greetTimer -= Time.deltaTime;
+                        rightArmTransform.localRotation = Quaternion.Euler(-132f + Mathf.Sin(t * 14f) * 24f, 0f, -15f);
+                    }
+                    else
+                    {
+                        rightArmTransform.localRotation = Quaternion.Euler(-18f + Mathf.Cos(t * 1.4f) * 6f, -8f, -8f);
+                    }
+                }
             }
 
             // Look toward player camera & update badge when nearby
@@ -169,7 +208,7 @@ namespace ReactifLimitant
                         floatingBadge.transform.rotation = Quaternion.LookRotation(toCam.normalized, Vector3.up);
 
                     floatingBadge.text = userNear
-                        ? $"<b>{researcherName}</b> ({roleTitle})\n<color=#7DD3FC>« {tipText} »</color>"
+                        ? $"<b>{researcherName}</b> ({roleTitle})\n<color=#7DD3FC>« {CurrentTip} »</color>\n<size=68%><color=#CBD5E1>[Clic / E : conseil suivant]</color></size>"
                         : $"<b>{researcherName}</b>\n<size=75%>{roleTitle}</size>";
                 }
             }

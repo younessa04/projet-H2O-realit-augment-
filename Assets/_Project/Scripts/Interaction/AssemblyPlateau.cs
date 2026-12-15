@@ -10,9 +10,13 @@ namespace ReactifLimitant
     public class AssemblyPlateau : MonoBehaviour
     {
         [Header("Zone & Thresholds")]
-        [SerializeField] private float captureRadius = 0.21f;
+        [SerializeField] private float captureRadius = 0.25f;
         [SerializeField] private float recombinationRadius = 0.095f;
         [SerializeField] private float plateauWorkHeight = 0.055f;
+        [SerializeField] private float plateauHalfWidth = 0.175f;
+        [SerializeField] private float plateauHalfDepth = 0.175f;
+        [SerializeField] private float minAtomSeparation = 0.074f;
+        [SerializeField] private float minWaterSeparation = 0.115f;
 
         [Header("Prefabs & Scene References")]
         [SerializeField] private AtomNode prefabAtomH;
@@ -25,6 +29,7 @@ namespace ReactifLimitant
 
         private readonly List<MoleculeController> _intactMolecules = new List<MoleculeController>();
         private readonly List<AtomNode> _freeAtoms = new List<AtomNode>();
+        private readonly List<MoleculeController> _formedWaterOnPlateau = new List<MoleculeController>();
 
         private Color _defaultRimColor = new Color(0.06f, 0.72f, 0.86f, 1f);
         private bool _recombinationGuard;
@@ -69,8 +74,18 @@ namespace ReactifLimitant
             }
         }
 
-        public int TotalPlateauHAtoms => IntactH2Count * 2 + FreeHCount;
-        public int TotalPlateauOAtoms => IntactO2Count * 2 + FreeOCount;
+        public int PendingH2OCount
+        {
+            get
+            {
+                int c = 0;
+                foreach (var m in _formedWaterOnPlateau) if (m != null) c++;
+                return c;
+            }
+        }
+
+        public int TotalPlateauHAtoms => IntactH2Count * 2 + FreeHCount + PendingH2OCount * 2;
+        public int TotalPlateauOAtoms => IntactO2Count * 2 + FreeOCount + PendingH2OCount;
 
         public void InitializeReferences(
             AtomNode atomHPrefab,
@@ -114,6 +129,7 @@ namespace ReactifLimitant
 
             mol.SetGrabbable(true);
             RefreshLayout(instant);
+            OrganizeUnlatchedFreeAtoms();
             if (feedback != null) feedback.PlaySoftTick();
             UpdateLabel();
             reactionManager?.NotifyStateChanged();
@@ -138,14 +154,19 @@ namespace ReactifLimitant
                 if (_intactMolecules[i] == null) _intactMolecules.RemoveAt(i);
             }
 
-            for (int i = 0; i < _intactMolecules.Count; i++)
+            int count = _intactMolecules.Count;
+            for (int i = 0; i < count; i++)
             {
                 MoleculeController mol = _intactMolecules[i];
                 if (mol.IsGrabbed || mol.IsAnimating) continue;
 
-                float x = ((i % 3) - 1) * 0.085f;
-                float z = -0.05f + (i / 3) * 0.07f;
-                Vector3 target = transform.TransformPoint(new Vector3(x, plateauWorkHeight, z));
+                int cols = Mathf.Min(3, count);
+                int row = i / 3;
+                int col = i % 3;
+                float x = (cols == 1) ? 0f : (col - (cols - 1) * 0.5f) * 0.132f;
+                float z = -0.095f + row * 0.105f;
+                Vector3 clamped = ClampToPlateau(new Vector3(x, plateauWorkHeight, z));
+                Vector3 target = transform.TransformPoint(clamped);
                 mol.AssignToPlateau(this, target, transform.rotation, instant);
             }
         }
@@ -176,18 +197,16 @@ namespace ReactifLimitant
             AtomNode prefabToSpawn = (mol.Species == MoleculeSpecies.H2) ? prefabAtomH : prefabAtomO;
             if (prefabToSpawn == null) return false;
 
-            Vector3 offsetA = new Vector3(-0.042f, 0f, 0.015f);
-            Vector3 offsetB = new Vector3(0.042f, 0f, -0.015f);
-
+            Vector3 targetA = FindClearLocalPosition(centerLocal + new Vector3(-0.052f, 0f, 0.015f), minAtomSeparation, 0.095f, minWaterSeparation);
             AtomNode a1 = Instantiate(prefabToSpawn, transform);
-            a1.transform.position = centerWorld + transform.TransformVector(new Vector3(-0.018f, 0f, 0f));
-            a1.ConfigureAsFreeAtom(this, ClampToPlateau(centerLocal + offsetA));
-
-            AtomNode a2 = Instantiate(prefabToSpawn, transform);
-            a2.transform.position = centerWorld + transform.TransformVector(new Vector3(0.018f, 0f, 0f));
-            a2.ConfigureAsFreeAtom(this, ClampToPlateau(centerLocal + offsetB));
-
+            a1.transform.position = centerWorld + transform.TransformVector(new Vector3(-0.024f, 0f, 0f));
+            a1.ConfigureAsFreeAtom(this, targetA);
             _freeAtoms.Add(a1);
+
+            Vector3 targetB = FindClearLocalPosition(centerLocal + new Vector3(0.052f, 0f, -0.015f), minAtomSeparation, 0.095f, minWaterSeparation, a1);
+            AtomNode a2 = Instantiate(prefabToSpawn, transform);
+            a2.transform.position = centerWorld + transform.TransformVector(new Vector3(0.024f, 0f, 0f));
+            a2.ConfigureAsFreeAtom(this, targetB);
             _freeAtoms.Add(a2);
 
             if (Application.isPlaying) Destroy(mol.gameObject);
@@ -199,6 +218,7 @@ namespace ReactifLimitant
                 feedback.FlashRenderer(plateauRimRenderer, new Color(1f, 0.55f, 0.15f, 1f), _defaultRimColor, 0.28f);
             }
 
+            OrganizeUnlatchedFreeAtoms();
             UpdateLabel();
             TryAutoRecombineNearbyAtoms();
             reactionManager?.NotifyStateChanged();
@@ -231,10 +251,10 @@ namespace ReactifLimitant
         {
             if (atom == null || atom.IsConsumed) return;
 
-            // Clamp back onto plateau if dropped outside
+            // Clamp back onto plateau if dropped outside and place at non-overlapping spot
             Vector3 localPos = transform.InverseTransformPoint(atom.transform.position);
             localPos.y = plateauWorkHeight;
-            atom.SetLocalTarget(ClampToPlateau(localPos), 12f);
+            localPos = ClampToPlateau(localPos);
 
             if (atom.Type == AtomType.Hydrogen)
             {
@@ -244,6 +264,10 @@ namespace ReactifLimitant
                     if (nearestO.LatchedHydrogens.Count < 2)
                     {
                         atom.AttachHydrogenToOxygen(nearestO);
+                        Vector3 oLocal = GetAtomLocalPose(nearestO);
+                        float side = (nearestO.LatchedHydrogens.Count == 1) ? -1f : 1f;
+                        Vector3 bondedLocal = ClampToPlateau(oLocal + new Vector3(side * 0.048f, 0f, 0.022f));
+                        atom.SetLocalTarget(bondedLocal, 14f);
                         feedback?.PlaySoftTick();
                     }
                     TryAutoRecombineAroundOxygen(nearestO);
@@ -252,11 +276,17 @@ namespace ReactifLimitant
             }
             else if (atom.Type == AtomType.Oxygen)
             {
+                Vector3 clearO = FindClearLocalPosition(localPos, minAtomSeparation, 0.095f, minWaterSeparation, atom);
+                atom.SetLocalTarget(clearO, 14f);
                 TryAutoRecombineAroundOxygen(atom);
+                OrganizeUnlatchedFreeAtoms();
                 return;
             }
 
+            Vector3 clearLocal = FindClearLocalPosition(localPos, minAtomSeparation, 0.095f, minWaterSeparation, atom);
+            atom.SetLocalTarget(clearLocal, 14f);
             TryAutoRecombineNearbyAtoms();
+            OrganizeUnlatchedFreeAtoms();
         }
 
         public bool TryAutoRecombineNearbyAtoms()
@@ -315,6 +345,16 @@ namespace ReactifLimitant
             _recombinationGuard = true;
 
             Vector3 spawnPos = oxygen.transform.position;
+            bool autoFly = reactionManager != null && reactionManager.IsAutoBatchRunning;
+            if (!autoFly)
+            {
+                Vector3 spawnLocal = transform.InverseTransformPoint(spawnPos);
+                spawnLocal.y = plateauWorkHeight;
+                spawnLocal.z = Mathf.Max(spawnLocal.z, 0.045f);
+                Vector3 clearWaterLocal = FindClearLocalPosition(spawnLocal, 0.088f, 0.105f, minWaterSeparation);
+                spawnPos = transform.TransformPoint(clearWaterLocal);
+            }
+
             oxygen.MarkConsumed();
             h1.MarkConsumed();
             h2.MarkConsumed();
@@ -337,7 +377,14 @@ namespace ReactifLimitant
             }
 
             MoleculeController water = Instantiate(prefabMoleculeH2O, spawnPos, transform.rotation);
-            water.SetGrabbable(false);
+            water.SetGrabbable(!autoFly);
+            if (!autoFly)
+            {
+                water.transform.SetParent(transform, true);
+                if (!_formedWaterOnPlateau.Contains(water))
+                    _formedWaterOnPlateau.Add(water);
+                AttachPendingWaterBadge(water);
+            }
 
             if (feedback != null)
             {
@@ -349,6 +396,41 @@ namespace ReactifLimitant
             UpdateLabel();
             reactionManager?.OnWaterMoleculeFormed(water);
             return water;
+        }
+
+        public void UnregisterPendingWater(MoleculeController water)
+        {
+            if (water != null && _formedWaterOnPlateau.Remove(water))
+            {
+                Transform badge = water.transform.Find("PendingH2OBadge");
+                if (badge != null)
+                {
+                    badge.gameObject.SetActive(false);
+                    Destroy(badge.gameObject);
+                }
+                UpdateLabel();
+                reactionManager?.NotifyStateChanged();
+            }
+        }
+
+        private static void AttachPendingWaterBadge(MoleculeController water)
+        {
+            if (water == null || water.transform.Find("PendingH2OBadge") != null) return;
+
+            var badgeGo = new GameObject("PendingH2OBadge");
+            badgeGo.transform.SetParent(water.transform, false);
+            badgeGo.transform.localPosition = new Vector3(0f, 0.11f, 0f);
+
+            var tmp = badgeGo.AddComponent<TMPro.TextMeshPro>();
+            tmp.text = "H<sub>2</sub>O (104.5°)\n<size=78%>Déposez -> Bol Produits</size>";
+            tmp.fontSize = 0.24f;
+            tmp.alignment = TMPro.TextAlignmentOptions.Center;
+            tmp.color = new Color(0.28f, 0.96f, 0.84f, 1f);
+            tmp.rectTransform.sizeDelta = new Vector2(0.32f, 0.12f);
+
+            var fl = badgeGo.AddComponent<FloatingLabel>();
+            fl.InitializeReferences(tmp);
+            fl.SetAccentColor(new Color(0.28f, 0.96f, 0.84f, 1f));
         }
 
         /// <summary>
@@ -397,6 +479,17 @@ namespace ReactifLimitant
                 }
             }
             _freeAtoms.Clear();
+
+            for (int i = _formedWaterOnPlateau.Count - 1; i >= 0; i--)
+            {
+                if (_formedWaterOnPlateau[i] != null)
+                {
+                    if (Application.isPlaying) Destroy(_formedWaterOnPlateau[i].gameObject);
+                    else DestroyImmediate(_formedWaterOnPlateau[i].gameObject);
+                }
+            }
+            _formedWaterOnPlateau.Clear();
+
             UpdateLabel();
         }
 
@@ -417,18 +510,140 @@ namespace ReactifLimitant
             return best;
         }
 
+        public void ConfigureZoneBounds(float newCaptureRadius, float halfW, float halfD)
+        {
+            captureRadius = newCaptureRadius;
+            plateauHalfWidth = halfW;
+            plateauHalfDepth = halfD;
+        }
+
         private Vector3 ClampToPlateau(Vector3 localPos)
         {
-            float maxR = captureRadius * 0.72f;
+            float maxR = Mathf.Min(plateauHalfWidth, plateauHalfDepth);
             Vector2 xz = new Vector2(localPos.x, localPos.z);
             if (xz.magnitude > maxR) xz = xz.normalized * maxR;
             return new Vector3(xz.x, plateauWorkHeight, xz.y);
         }
 
+        private Vector3 GetAtomLocalPose(AtomNode atom)
+        {
+            Vector3 lp = atom.TargetLocalPos;
+            lp.y = plateauWorkHeight;
+            return lp;
+        }
+
+        private bool IsLocalSpotClear(Vector3 candidate, float atomMinDist, float molMinDist, float waterMinDist, AtomNode ignoreA = null, AtomNode ignoreB = null)
+        {
+            foreach (AtomNode other in _freeAtoms)
+            {
+                if (other == null || other.IsConsumed || other == ignoreA || other == ignoreB) continue;
+                Vector3 ol = GetAtomLocalPose(other);
+                if (Vector2.Distance(new Vector2(candidate.x, candidate.z), new Vector2(ol.x, ol.z)) < atomMinDist)
+                    return false;
+            }
+
+            foreach (MoleculeController mol in _intactMolecules)
+            {
+                if (mol == null) continue;
+                Vector3 ml = transform.InverseTransformPoint(mol.transform.position);
+                if (Vector2.Distance(new Vector2(candidate.x, candidate.z), new Vector2(ml.x, ml.z)) < molMinDist)
+                    return false;
+            }
+
+            foreach (MoleculeController w in _formedWaterOnPlateau)
+            {
+                if (w == null) continue;
+                Vector3 wl = transform.InverseTransformPoint(w.transform.position);
+                if (Vector2.Distance(new Vector2(candidate.x, candidate.z), new Vector2(wl.x, wl.z)) < waterMinDist)
+                    return false;
+            }
+
+            return true;
+        }
+
+        private Vector3 FindClearLocalPosition(Vector3 preferredLocal, float atomMinDist, float molMinDist, float waterMinDist, AtomNode ignoreA = null, AtomNode ignoreB = null)
+        {
+            Vector3 clamped = ClampToPlateau(preferredLocal);
+            if (IsLocalSpotClear(clamped, atomMinDist, molMinDist, waterMinDist, ignoreA, ignoreB))
+                return clamped;
+
+            Vector3 bestSpot = clamped;
+            float bestDistSq = float.MaxValue;
+            const float step = 0.026f;
+
+            for (float z = -plateauHalfDepth; z <= plateauHalfDepth + 0.001f; z += step)
+            {
+                for (float x = -plateauHalfWidth; x <= plateauHalfWidth + 0.001f; x += step)
+                {
+                    Vector3 candidate = new Vector3(x, plateauWorkHeight, z);
+                    if (!IsLocalSpotClear(candidate, atomMinDist, molMinDist, waterMinDist, ignoreA, ignoreB))
+                        continue;
+
+                    float dSq = (candidate.x - clamped.x) * (candidate.x - clamped.x) + (candidate.z - clamped.z) * (candidate.z - clamped.z);
+                    if (dSq < bestDistSq)
+                    {
+                        bestDistSq = dSq;
+                        bestSpot = candidate;
+                    }
+                }
+            }
+
+            if (bestDistSq < float.MaxValue)
+                return bestSpot;
+
+            // Fallback with relaxed spacing if plateau is very crowded
+            return FindClearLocalPositionRelaxed(clamped, atomMinDist * 0.72f, ignoreA, ignoreB);
+        }
+
+        private Vector3 FindClearLocalPositionRelaxed(Vector3 clamped, float relaxedAtomDist, AtomNode ignoreA, AtomNode ignoreB)
+        {
+            Vector3 bestSpot = clamped;
+            float bestMinSep = -1f;
+            const float step = 0.032f;
+
+            for (float z = -plateauHalfDepth; z <= plateauHalfDepth + 0.001f; z += step)
+            {
+                for (float x = -plateauHalfWidth; x <= plateauHalfWidth + 0.001f; x += step)
+                {
+                    float minSep = float.MaxValue;
+                    foreach (AtomNode other in _freeAtoms)
+                    {
+                        if (other == null || other.IsConsumed || other == ignoreA || other == ignoreB) continue;
+                        Vector3 ol = GetAtomLocalPose(other);
+                        float d = Vector2.Distance(new Vector2(x, z), new Vector2(ol.x, ol.z));
+                        if (d < minSep) minSep = d;
+                    }
+                    if (minSep >= relaxedAtomDist && minSep > bestMinSep)
+                    {
+                        bestMinSep = minSep;
+                        bestSpot = new Vector3(x, plateauWorkHeight, z);
+                    }
+                }
+            }
+            return bestSpot;
+        }
+
+        private void OrganizeUnlatchedFreeAtoms()
+        {
+            for (int i = 0; i < _freeAtoms.Count; i++)
+            {
+                AtomNode a = _freeAtoms[i];
+                if (a == null || a.IsConsumed || a.IsGrabbed || a.LatchedOxygen != null) continue;
+
+                Vector3 cur = GetAtomLocalPose(a);
+                if (!IsLocalSpotClear(cur, minAtomSeparation * 0.92f, 0.105f, minWaterSeparation * 0.92f, a))
+                {
+                    Vector3 clear = FindClearLocalPosition(cur, minAtomSeparation, 0.112f, minWaterSeparation, a);
+                    a.SetLocalTarget(clear, 13f);
+                }
+            }
+        }
+
         public void UpdateLabel()
         {
             if (floatingLabel == null) return;
-            floatingLabel.SetText($"Plateau Central\nH<sub>2</sub>: {IntactH2Count} | O<sub>2</sub>: {IntactO2Count}\nAtomes: {FreeHCount} H, {FreeOCount} O");
+            string extra = PendingH2OCount > 0 ? $"\nH<sub>2</sub>O à déposer : {PendingH2OCount}" : string.Empty;
+            floatingLabel.SetText($"Plateau Central\nH<sub>2</sub>: {IntactH2Count} | O<sub>2</sub>: {IntactO2Count}\nAtomes: {FreeHCount} H, {FreeOCount} O{extra}");
         }
     }
 }

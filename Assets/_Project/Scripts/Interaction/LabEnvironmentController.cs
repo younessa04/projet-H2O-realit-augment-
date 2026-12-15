@@ -134,7 +134,7 @@ namespace ReactifLimitant
             if (portalLabel != null)
             {
                 portalLabel.SetText(insideLab
-                    ? "SORTIE -> PASSTHROUGH AR\n(Traversez pour revenir dans votre salle)"
+                    ? "SORTIE -> MODE AR (Quest 3)\n(Traversez pour revenir dans votre salle)"
                     : "PORTAIL LABO CHIMIE 3D\n(Avancez aux manettes / ZQSD ou cliquez ici)");
             }
 
@@ -146,7 +146,6 @@ namespace ReactifLimitant
 
             if (arCameraManager != null)
             {
-                // Disable ARCameraManager in 3D Lab mode to turn off Passthrough cleanly per Meta OpenXR docs
                 arCameraManager.enabled = !insideLab;
             }
 

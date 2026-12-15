@@ -70,6 +70,43 @@ namespace ReactifLimitant
             }
 
             HandleDesktopWalk(mouse);
+            HandleInteractKey();
+        }
+
+        private void HandleInteractKey()
+        {
+            Keyboard kb = Keyboard.current;
+            if (kb == null || !kb.eKey.wasPressedThisFrame || targetCamera == null) return;
+
+            Vector3 origin = targetCamera.transform.position;
+            float bestDist = 3.2f;
+            ResearcherNPC bestNpc = null;
+            LabEquipmentInteractive bestEq = null;
+
+            foreach (var npc in FindObjectsByType<ResearcherNPC>(FindObjectsSortMode.None))
+            {
+                float d = Vector3.Distance(origin, npc.transform.position);
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    bestNpc = npc;
+                    bestEq = null;
+                }
+            }
+
+            foreach (var eq in FindObjectsByType<LabEquipmentInteractive>(FindObjectsSortMode.None))
+            {
+                float d = Vector3.Distance(origin, eq.transform.position);
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    bestEq = eq;
+                    bestNpc = null;
+                }
+            }
+
+            if (bestNpc != null) bestNpc.Interact();
+            else if (bestEq != null) bestEq.Interact();
         }
 
         private void HandleLeftMouseDrag(Mouse mouse)
@@ -107,6 +144,20 @@ namespace ReactifLimitant
                     if (portal != null)
                     {
                         portal.ActivatePortal();
+                        return;
+                    }
+
+                    ResearcherNPC npc = hit.collider.GetComponentInParent<ResearcherNPC>();
+                    if (npc != null)
+                    {
+                        npc.Interact();
+                        return;
+                    }
+
+                    LabEquipmentInteractive equipment = hit.collider.GetComponentInParent<LabEquipmentInteractive>();
+                    if (equipment != null)
+                    {
+                        equipment.Interact();
                         return;
                     }
                 }

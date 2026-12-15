@@ -41,6 +41,8 @@ namespace ReactifLimitant
         public AtomNode LatchedOxygen { get; private set; }
         public List<AtomNode> LatchedHydrogens { get; } = new List<AtomNode>(2);
 
+        public Vector3 TargetLocalPos => _hasTargetPose ? _targetLocalPos : transform.localPosition;
+
         private Vector3 _targetLocalPos;
         private bool _hasTargetPose;
         private float _glideSpeed = 10f;

@@ -23,6 +23,9 @@ namespace ReactifLimitant
         public LimitingChoice PredictedLimiting { get; private set; } = LimitingChoice.H2;
         public string LastVerdictMessage { get; private set; } = "Choisissez un ajout (+1 H<sub>2</sub> ou +1 O<sub>2</sub>), entrez votre prédiction puis cliquez sur Vérifier.";
         public bool? LastPredictionCorrect { get; private set; }
+        public int CorrectPredictions { get; private set; }
+        public int TotalPredictions { get; private set; }
+        public int Streak { get; private set; }
 
         public void InitializeReferences(ReactionManager manager)
         {
@@ -97,17 +100,23 @@ namespace ReactifLimitant
             int remH2 = totalEquivH2 - maxBatches * 2;
             int remO2 = totalEquivO2 - maxBatches;
 
+            TotalPredictions++;
             if (LastPredictionCorrect == true)
             {
+                CorrectPredictions++;
+                Streak++;
+                int bonus = 20 + Streak * 5;
+                reactionManager.AddScore(bonus);
                 LastVerdictMessage =
-                    $"<color=#4ADE80>[OK] Prédiction EXACTE !</color> ({addLabel} ajouté -> total {totalEquivH2} H<sub>2</sub>, {totalEquivO2} O<sub>2</sub>)\n" +
+                    $"<color=#4ADE80>[OK] Prédiction EXACTE ! (+{bonus} pts · Série {Streak})</color> ({addLabel} -> total {totalEquivH2} H<sub>2</sub>, {totalEquivO2} O<sub>2</sub>)\n" +
                     $"Lots complets (2H<sub>2</sub> + O<sub>2</sub>) = {maxBatches} -> <b>{expectedTotalH2O} H<sub>2</sub>O</b> | <b>{limLabel}</b> " +
-                    $"(restes théoriques : {remH2} H<sub>2</sub>, {remO2} O<sub>2</sub>).";
+                    $"(restes : {remH2} H<sub>2</sub>, {remO2} O<sub>2</sub>).";
             }
             else
             {
+                Streak = 0;
                 LastVerdictMessage =
-                    $"<color=#F87171>[X] À revoir.</color> ({addLabel} ajouté -> total {totalEquivH2} H<sub>2</sub>, {totalEquivO2} O<sub>2</sub>)\n" +
+                    $"<color=#F87171>[X] À revoir.</color> ({addLabel} -> total {totalEquivH2} H<sub>2</sub>, {totalEquivO2} O<sub>2</sub>)\n" +
                     $"Attendu : <b>{expectedTotalH2O} H<sub>2</sub>O</b> et <b>{limLabel}</b> " +
                     $"(n(H<sub>2</sub>)/2 = {ratioH2:0.#} vs n(O<sub>2</sub>) = {ratioO2:0.#} -> restes : {remH2} H<sub>2</sub>, {remO2} O<sub>2</sub>).";
             }
