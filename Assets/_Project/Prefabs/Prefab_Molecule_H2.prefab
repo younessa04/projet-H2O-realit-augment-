@@ -111,7 +111,7 @@ BoxCollider:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Size: {x: 0.095, y: 0.048, z: 0.048}
+  m_Size: {x: 0.125, y: 0.072, z: 0.072}
   m_Center: {x: 0, y: 0, z: 0}
 --- !u!54 &5658435666477887688
 Rigidbody:
@@ -157,7 +157,7 @@ MonoBehaviour:
   m_InteractionLayers:
     m_Bits: 1
   m_DistanceCalculationMode: 1
-  m_SelectMode: 0
+  m_SelectMode: 1
   m_FocusMode: 1
   m_CustomReticle: {fileID: 0}
   m_AllowGazeInteraction: 0

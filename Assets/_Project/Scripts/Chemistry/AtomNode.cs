@@ -32,6 +32,7 @@ namespace ReactifLimitant
         [SerializeField] private XRGrabAdapter grabAdapter;
 
         public AtomType Type => atomType;
+        public XRGrabAdapter GrabAdapter => grabAdapter;
         public bool IsFreeAtom { get; private set; }
         public bool IsGrabbed { get; private set; }
         public bool IsConsumed { get; private set; }
@@ -47,6 +48,9 @@ namespace ReactifLimitant
         private bool _hasTargetPose;
         private float _glideSpeed = 10f;
         private Vector3 _baseScale = Vector3.one;
+        private bool _suppressReleaseCallback;
+        private GameObject _latchedBondGo;
+        private static Material _sharedLatchBondMat;
 
         private void Awake()
         {
@@ -131,15 +135,30 @@ namespace ReactifLimitant
 
         public void ClearLatches()
         {
+            DestroyLatchedBondVisual();
             if (LatchedOxygen != null)
             {
                 LatchedOxygen.LatchedHydrogens.Remove(this);
                 LatchedOxygen = null;
+                if (IsFreeAtom && !IsConsumed)
+                {
+                    if (atomCollider != null) atomCollider.enabled = true;
+                    if (grabAdapter != null) grabAdapter.SetInteractableEnabled(true);
+                }
             }
             for (int i = LatchedHydrogens.Count - 1; i >= 0; i--)
             {
-                if (LatchedHydrogens[i] != null)
-                    LatchedHydrogens[i].LatchedOxygen = null;
+                AtomNode h = LatchedHydrogens[i];
+                if (h != null)
+                {
+                    h.DestroyLatchedBondVisual();
+                    h.LatchedOxygen = null;
+                    if (h.IsFreeAtom && !h.IsConsumed)
+                    {
+                        if (h.atomCollider != null) h.atomCollider.enabled = true;
+                        if (h.grabAdapter != null) h.grabAdapter.SetInteractableEnabled(true);
+                    }
+                }
             }
             LatchedHydrogens.Clear();
         }
@@ -155,6 +174,66 @@ namespace ReactifLimitant
 
             LatchedOxygen = oxygen;
             oxygen.LatchedHydrogens.Add(this);
+            _hasTargetPose = false;
+
+            // Lock latched H onto O so O-H moves as one bonded unit in the user's hand
+            if (grabAdapter != null) grabAdapter.SetInteractableEnabled(false);
+            if (atomCollider != null) atomCollider.enabled = false;
+            EnsureLatchedBondVisual(oxygen);
+        }
+
+        public void ForceReleaseWithoutDropCallback()
+        {
+            _suppressReleaseCallback = true;
+            IsGrabbed = false;
+            transform.localScale = _baseScale;
+            if (grabAdapter != null)
+                grabAdapter.ForceReleaseAll();
+            _suppressReleaseCallback = false;
+        }
+
+        private void EnsureLatchedBondVisual(AtomNode oxygen)
+        {
+            DestroyLatchedBondVisual();
+            if (oxygen == null) return;
+
+            _latchedBondGo = new GameObject("DynamicBond_OH");
+            _latchedBondGo.transform.SetParent(transform, false);
+
+            GameObject cyl = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            cyl.name = "Cylinder_OH";
+            cyl.transform.SetParent(_latchedBondGo.transform, false);
+            Collider col = cyl.GetComponent<Collider>();
+            if (col != null)
+            {
+                if (Application.isPlaying) Destroy(col);
+                else DestroyImmediate(col);
+            }
+
+            if (_sharedLatchBondMat == null)
+            {
+                Shader sh = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                if (sh != null)
+                {
+                    _sharedLatchBondMat = new Material(sh) { color = new Color(0.75f, 0.86f, 0.94f, 1f) };
+                }
+            }
+            var mr = cyl.GetComponent<MeshRenderer>();
+            if (mr != null && _sharedLatchBondMat != null)
+                mr.sharedMaterial = _sharedLatchBondMat;
+
+            var bv = _latchedBondGo.AddComponent<BondVisual>();
+            bv.Initialize(transform, oxygen.transform, 1, cyl.transform);
+        }
+
+        private void DestroyLatchedBondVisual()
+        {
+            if (_latchedBondGo != null)
+            {
+                if (Application.isPlaying) Destroy(_latchedBondGo);
+                else DestroyImmediate(_latchedBondGo);
+                _latchedBondGo = null;
+            }
         }
 
         public void BeginMouseGrab()
@@ -172,6 +251,12 @@ namespace ReactifLimitant
 
         public void EndMouseGrab()
         {
+            if (_suppressReleaseCallback)
+            {
+                IsGrabbed = false;
+                transform.localScale = _baseScale;
+                return;
+            }
             if (!IsFreeAtom || IsConsumed) return;
             IsGrabbed = false;
             transform.localScale = _baseScale;
@@ -191,20 +276,29 @@ namespace ReactifLimitant
 
         private void Update()
         {
-            if (!IsFreeAtom || IsConsumed || IsGrabbed) return;
+            if (!IsFreeAtom || IsConsumed) return;
+
+            if (IsGrabbed)
+            {
+                // Live two-handed / mid-air magnetic bonding while holding atoms in XR Hands or Controllers
+                if (OwnerPlateau != null)
+                    OwnerPlateau.CheckLiveMagneticSnap(this);
+                return;
+            }
 
             if (LatchedOxygen != null && !LatchedOxygen.IsConsumed)
             {
                 int slot = LatchedOxygen.LatchedHydrogens.IndexOf(this);
                 if (slot < 0) slot = 0;
                 float sign = (slot == 0) ? -1f : 1f;
-                // 104.5° water half-angle = 52.25° from -Y axis
+                // 104.5° water half-angle = 52.25° around O's local frame so O-H moves cleanly in 3D hands or flat on table
                 float halfRad = 52.25f * Mathf.Deg2Rad;
-                Vector3 offset = new Vector3(
-                    sign * Mathf.Sin(halfRad) * 0.044f,
-                    -Mathf.Cos(halfRad) * 0.044f,
-                    0f);
-                transform.position = Vector3.Lerp(transform.position, LatchedOxygen.transform.position + offset, Time.deltaTime * 14f);
+                Vector3 localBondDir = new Vector3(
+                    sign * Mathf.Sin(halfRad) * 0.046f,
+                    0f,
+                    Mathf.Cos(halfRad) * 0.046f);
+                Vector3 targetWorld = LatchedOxygen.transform.position + LatchedOxygen.transform.rotation * localBondDir;
+                transform.position = Vector3.Lerp(transform.position, targetWorld, Time.deltaTime * 25f);
                 return;
             }
 

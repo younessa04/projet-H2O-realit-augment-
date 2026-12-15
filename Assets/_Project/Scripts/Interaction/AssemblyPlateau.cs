@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.XR.Interaction.Toolkit.Interactors;
 
 namespace ReactifLimitant
 {
@@ -11,7 +12,7 @@ namespace ReactifLimitant
     {
         [Header("Zone & Thresholds")]
         [SerializeField] private float captureRadius = 0.25f;
-        [SerializeField] private float recombinationRadius = 0.095f;
+        [SerializeField] private float recombinationRadius = 0.11f;
         [SerializeField] private float plateauWorkHeight = 0.055f;
         [SerializeField] private float plateauHalfWidth = 0.175f;
         [SerializeField] private float plateauHalfDepth = 0.175f;
@@ -225,26 +226,151 @@ namespace ReactifLimitant
             return true;
         }
 
+        /// <summary>
+        /// Two-handed pull-apart dissociation: splits H2 or O2 directly into the user's left and right hands!
+        /// </summary>
+        public bool DissociateMoleculeIntoHands(
+            MoleculeController mol,
+            IXRSelectInteractor hand0,
+            IXRSelectInteractor hand1,
+            Vector3 handPos0,
+            Vector3 handPos1)
+        {
+            if (mol == null || mol.Species == MoleculeSpecies.H2O) return false;
+
+            _intactMolecules.Remove(mol);
+            if (mol.CurrentBowl != null)
+                mol.CurrentBowl.RemoveMolecule(mol);
+
+            AtomNode prefabToSpawn = (mol.Species == MoleculeSpecies.H2) ? prefabAtomH : prefabAtomO;
+            if (prefabToSpawn == null) return false;
+
+            Vector3 centerWorld = mol.transform.position;
+
+            // Match each hand to the closest atom end of the molecule so hands don't cross
+            IXRSelectInteractor handForA1 = hand0;
+            IXRSelectInteractor handForA2 = hand1;
+            Vector3 posForA1 = handPos0;
+            Vector3 posForA2 = handPos1;
+
+            if (mol.Atoms != null && mol.Atoms.Length >= 2 && mol.Atoms[0] != null && mol.Atoms[1] != null)
+            {
+                float d0ToAtom0 = Vector3.SqrMagnitude(handPos0 - mol.Atoms[0].transform.position);
+                float d1ToAtom0 = Vector3.SqrMagnitude(handPos1 - mol.Atoms[0].transform.position);
+                if (d1ToAtom0 < d0ToAtom0)
+                {
+                    handForA1 = hand1;
+                    handForA2 = hand0;
+                    posForA1 = handPos1;
+                    posForA2 = handPos0;
+                }
+            }
+
+            mol.SuppressDropEvaluation();
+            mol.GrabAdapter?.ForceReleaseAll();
+
+            Vector3 centerLocal = ClampToPlateau(transform.InverseTransformPoint(centerWorld));
+            Vector3 fallbackA = FindClearLocalPosition(centerLocal + new Vector3(-0.055f, 0f, 0f), minAtomSeparation, 0.095f, minWaterSeparation);
+            AtomNode a1 = Instantiate(prefabToSpawn, transform);
+            a1.transform.position = posForA1;
+            a1.ConfigureAsFreeAtom(this, fallbackA);
+            _freeAtoms.Add(a1);
+
+            Vector3 fallbackB = FindClearLocalPosition(centerLocal + new Vector3(0.055f, 0f, 0f), minAtomSeparation, 0.095f, minWaterSeparation, a1);
+            AtomNode a2 = Instantiate(prefabToSpawn, transform);
+            a2.transform.position = posForA2;
+            a2.ConfigureAsFreeAtom(this, fallbackB);
+            _freeAtoms.Add(a2);
+
+            if (Application.isPlaying) Destroy(mol.gameObject);
+            else DestroyImmediate(mol.gameObject);
+
+            XRGrabAdapter.SendHaptics(handForA1, 0.85f, 0.14f);
+            XRGrabAdapter.SendHaptics(handForA2, 0.85f, 0.14f);
+
+            XRGrabAdapter.ForceSelect(handForA1, a1.GrabAdapter);
+            XRGrabAdapter.ForceSelect(handForA2, a2.GrabAdapter);
+
+            if (feedback != null)
+            {
+                feedback.PlayBondBreak(centerWorld);
+                feedback.FlashRenderer(plateauRimRenderer, new Color(1f, 0.55f, 0.15f, 1f), _defaultRimColor, 0.28f);
+            }
+
+            UpdateLabel();
+            reactionManager?.NotifyStateChanged();
+            return true;
+        }
+
         public void CheckLiveMagneticSnap(AtomNode movedAtom)
         {
             if (movedAtom == null || movedAtom.IsConsumed || _recombinationGuard) return;
 
             if (movedAtom.Type == AtomType.Hydrogen)
             {
+                if (movedAtom.LatchedOxygen != null) return;
+
                 AtomNode nearestO = FindNearestFreeOxygen(movedAtom.transform.position, recombinationRadius);
                 if (nearestO != null)
                 {
-                    if (nearestO.LatchedHydrogens.Count >= 1)
+                    if (nearestO.LatchedHydrogens.Count == 0)
                     {
-                        // A second H approaches an O that already latched 1 H -> try complete H2O!
+                        // First H brought to O (e.g. O in left hand + H in right hand) -> snap & bond into O-H!
+                        movedAtom.GrabAdapter?.SendHapticsToSelecting(0.6f, 0.09f);
+                        nearestO.GrabAdapter?.SendHapticsToSelecting(0.6f, 0.09f);
+                        movedAtom.ForceReleaseWithoutDropCallback();
+                        movedAtom.AttachHydrogenToOxygen(nearestO);
+                        feedback?.PlaySoftTick();
+                    }
+                    else
+                    {
+                        // Second H touches O-H -> complete 104.5° H2O synthesis!
                         TryAutoRecombineAroundOxygen(nearestO, movedAtom);
                     }
                 }
             }
             else if (movedAtom.Type == AtomType.Oxygen)
             {
-                TryAutoRecombineAroundOxygen(movedAtom);
+                if (movedAtom.LatchedHydrogens.Count >= 2)
+                {
+                    TryAutoRecombineAroundOxygen(movedAtom);
+                    return;
+                }
+
+                AtomNode nearbyH = FindNearestUnlatchedHydrogen(movedAtom.transform.position, recombinationRadius);
+                if (nearbyH != null)
+                {
+                    if (movedAtom.LatchedHydrogens.Count == 0)
+                    {
+                        nearbyH.GrabAdapter?.SendHapticsToSelecting(0.6f, 0.09f);
+                        movedAtom.GrabAdapter?.SendHapticsToSelecting(0.6f, 0.09f);
+                        nearbyH.ForceReleaseWithoutDropCallback();
+                        nearbyH.AttachHydrogenToOxygen(movedAtom);
+                        feedback?.PlaySoftTick();
+                    }
+                    else
+                    {
+                        TryAutoRecombineAroundOxygen(movedAtom, nearbyH);
+                    }
+                }
             }
+        }
+
+        private AtomNode FindNearestUnlatchedHydrogen(Vector3 pos, float maxDist)
+        {
+            AtomNode best = null;
+            float bestDist = maxDist;
+            foreach (AtomNode a in _freeAtoms)
+            {
+                if (a == null || a.IsConsumed || a.Type != AtomType.Hydrogen || a.LatchedOxygen != null) continue;
+                float d = Vector3.Distance(pos, a.transform.position);
+                if (d <= bestDist)
+                {
+                    bestDist = d;
+                    best = a;
+                }
+            }
+            return best;
         }
 
         public void OnFreeAtomReleased(AtomNode atom)
@@ -344,9 +470,22 @@ namespace ReactifLimitant
 
             _recombinationGuard = true;
 
+            IXRSelectInteractor holdingHand = GetPrimaryHoldingHand(oxygen)
+                ?? GetPrimaryHoldingHand(h2)
+                ?? GetPrimaryHoldingHand(h1);
+
+            oxygen.GrabAdapter?.SendHapticsToSelecting(0.85f, 0.16f);
+            h1.GrabAdapter?.SendHapticsToSelecting(0.85f, 0.16f);
+            h2.GrabAdapter?.SendHapticsToSelecting(0.85f, 0.16f);
+
+            oxygen.ForceReleaseWithoutDropCallback();
+            h1.ForceReleaseWithoutDropCallback();
+            h2.ForceReleaseWithoutDropCallback();
+
             Vector3 spawnPos = oxygen.transform.position;
+            Quaternion spawnRot = holdingHand != null ? oxygen.transform.rotation : transform.rotation;
             bool autoFly = reactionManager != null && reactionManager.IsAutoBatchRunning;
-            if (!autoFly)
+            if (!autoFly && holdingHand == null)
             {
                 Vector3 spawnLocal = transform.InverseTransformPoint(spawnPos);
                 spawnLocal.y = plateauWorkHeight;
@@ -376,7 +515,7 @@ namespace ReactifLimitant
                 DestroyImmediate(h2.gameObject);
             }
 
-            MoleculeController water = Instantiate(prefabMoleculeH2O, spawnPos, transform.rotation);
+            MoleculeController water = Instantiate(prefabMoleculeH2O, spawnPos, spawnRot);
             water.SetGrabbable(!autoFly);
             if (!autoFly)
             {
@@ -384,6 +523,11 @@ namespace ReactifLimitant
                 if (!_formedWaterOnPlateau.Contains(water))
                     _formedWaterOnPlateau.Add(water);
                 AttachPendingWaterBadge(water);
+
+                if (holdingHand != null)
+                {
+                    XRGrabAdapter.ForceSelect(holdingHand, water.GrabAdapter);
+                }
             }
 
             if (feedback != null)
@@ -491,6 +635,13 @@ namespace ReactifLimitant
             _formedWaterOnPlateau.Clear();
 
             UpdateLabel();
+        }
+
+        private static IXRSelectInteractor GetPrimaryHoldingHand(AtomNode atom)
+        {
+            if (atom == null || atom.GrabAdapter == null || atom.GrabAdapter.SelectingCount == 0)
+                return null;
+            return atom.GrabAdapter.GetSelectingInteractor(0);
         }
 
         private AtomNode FindNearestFreeOxygen(Vector3 pos, float maxDist)

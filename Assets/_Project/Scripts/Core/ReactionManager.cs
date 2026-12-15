@@ -335,10 +335,11 @@ namespace ReactifLimitant
             }
             else
             {
-                // Manual synthesis: keep H2O on the plateau so the user grabs and places it in the H2O bowl.
+                // Manual synthesis: keep H2O grabbable (or in user's hand) so they place it in the H2O bowl.
                 water.SetAnimating(false);
                 water.SetGrabbable(true);
-                water.GlideTo(water.transform.position, water.transform.rotation, 10f);
+                if (!water.IsGrabbed)
+                    water.GlideTo(water.transform.position, water.transform.rotation, 10f);
                 EvaluateReactionState();
             }
         }

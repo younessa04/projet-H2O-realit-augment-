@@ -18,8 +18,13 @@ namespace ReactifLimitant
         [SerializeField] private Collider grabCollider;
         [SerializeField] private XRGrabAdapter grabAdapter;
 
+        [Header("Two-Handed Bond Breaking")]
+        [SerializeField] private float twoHandBreakPullDelta = 0.075f;
+        [SerializeField] private float twoHandAbsoluteBreakDistance = 0.22f;
+
         public MoleculeSpecies Species => species;
         public AtomNode[] Atoms => atoms;
+        public XRGrabAdapter GrabAdapter => grabAdapter;
         public BowlContainer CurrentBowl { get; private set; }
         public AssemblyPlateau CurrentPlateau { get; private set; }
         public bool IsGrabbed { get; private set; }
@@ -30,6 +35,11 @@ namespace ReactifLimitant
         private bool _hasTargetPose;
         private float _glideSpeed = 10f;
         private Vector3 _baseScale = Vector3.one;
+        private Vector3[] _initialAtomLocalPositions;
+        private bool _isTwoHandPulling;
+        private float _twoHandStartDist;
+        private float _lastTensionHapticTime;
+        private bool _suppressDropOnForceBreak;
 
         private void Awake()
         {
@@ -40,9 +50,14 @@ namespace ReactifLimitant
             if (bonds == null || bonds.Length == 0) bonds = GetComponentsInChildren<BondVisual>(true);
             _baseScale = transform.localScale;
 
-            foreach (var atom in atoms)
+            _initialAtomLocalPositions = new Vector3[atoms.Length];
+            for (int i = 0; i < atoms.Length; i++)
             {
-                if (atom != null) atom.ConfigureAsBoundAtom();
+                if (atoms[i] != null)
+                {
+                    _initialAtomLocalPositions[i] = atoms[i].transform.localPosition;
+                    atoms[i].ConfigureAsBoundAtom();
+                }
             }
 
             if (body != null)
@@ -144,10 +159,23 @@ namespace ReactifLimitant
             transform.localScale = _baseScale * 1.1f;
         }
 
+        public void SuppressDropEvaluation()
+        {
+            _suppressDropOnForceBreak = true;
+            IsGrabbed = false;
+        }
+
         public void EndMouseGrab()
         {
+            if (_suppressDropOnForceBreak)
+            {
+                _suppressDropOnForceBreak = false;
+                IsGrabbed = false;
+                return;
+            }
             if (!IsGrabbed) return;
             IsGrabbed = false;
+            ResetAtomStretch();
             transform.localScale = _baseScale;
             EvaluateDropDestination();
         }
@@ -220,6 +248,17 @@ namespace ReactifLimitant
 
         private void Update()
         {
+            if (!IsAnimating && species != MoleculeSpecies.H2O && grabAdapter != null && grabAdapter.SelectingCount >= 2)
+            {
+                UpdateTwoHandPullStretch();
+                return;
+            }
+
+            if (_isTwoHandPulling)
+            {
+                ResetAtomStretch();
+            }
+
             if (IsGrabbed || IsAnimating || !_hasTargetPose) return;
 
             float dt = Time.deltaTime * _glideSpeed;
@@ -230,6 +269,62 @@ namespace ReactifLimitant
             {
                 transform.SetPositionAndRotation(_targetWorldPos, _targetWorldRot);
                 _hasTargetPose = false;
+            }
+        }
+
+        private void UpdateTwoHandPullStretch()
+        {
+            var i0 = grabAdapter.GetSelectingInteractor(0);
+            var i1 = grabAdapter.GetSelectingInteractor(1);
+            if (i0 == null || i1 == null) return;
+
+            Vector3 p0 = grabAdapter.GetInteractorWorldPosition(i0);
+            Vector3 p1 = grabAdapter.GetInteractorWorldPosition(i1);
+            float curDist = Vector3.Distance(p0, p1);
+
+            if (!_isTwoHandPulling)
+            {
+                _isTwoHandPulling = true;
+                _twoHandStartDist = curDist;
+            }
+
+            float pullDelta = Mathf.Max(0f, curDist - _twoHandStartDist);
+            float ratio = Mathf.Clamp01(pullDelta / Mathf.Max(0.02f, twoHandBreakPullDelta));
+
+            if (atoms != null && _initialAtomLocalPositions != null && atoms.Length >= 2)
+            {
+                float stretchMult = 1f + ratio * 1.25f;
+                Vector3 jitter = Random.insideUnitSphere * (0.0028f * ratio);
+                if (atoms[0] != null) atoms[0].transform.localPosition = _initialAtomLocalPositions[0] * stretchMult + jitter;
+                if (atoms[1] != null) atoms[1].transform.localPosition = _initialAtomLocalPositions[1] * stretchMult - jitter;
+            }
+
+            if (ratio > 0.15f && Time.unscaledTime - _lastTensionHapticTime > 0.065f)
+            {
+                _lastTensionHapticTime = Time.unscaledTime;
+                grabAdapter.SendHapticsToSelecting(0.15f + ratio * 0.45f, 0.045f);
+            }
+
+            if (pullDelta >= twoHandBreakPullDelta || curDist >= twoHandAbsoluteBreakDistance)
+            {
+                ResetAtomStretch();
+                var rm = ReactionManager.Instance;
+                if (rm != null && rm.Plateau != null)
+                {
+                    rm.Plateau.DissociateMoleculeIntoHands(this, i0, i1, p0, p1);
+                }
+            }
+        }
+
+        private void ResetAtomStretch()
+        {
+            _isTwoHandPulling = false;
+            if (atoms == null || _initialAtomLocalPositions == null) return;
+            int n = Mathf.Min(atoms.Length, _initialAtomLocalPositions.Length);
+            for (int i = 0; i < n; i++)
+            {
+                if (atoms[i] != null)
+                    atoms[i].transform.localPosition = _initialAtomLocalPositions[i];
             }
         }
     }

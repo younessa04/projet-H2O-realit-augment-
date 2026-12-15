@@ -14,10 +14,10 @@ Scénario initial (**Défi 1 : 6 H₂ + 4 O₂**) :
 - **4 défis stœchiométriques cyclables** : `6 H₂ + 4 O₂`, `6 H₂ + 2 O₂`, `4 H₂ + 2 O₂` (stœchiométrique), `5 H₂ + 3 O₂`.
 
 ## Fonctionnalités principales
-- **Synthèse moléculaire interactive & organisée** :
+- **Synthèse moléculaire interactive & manipulation à 2 mains** :
   - Saisie de `H₂` et `O₂` depuis leurs bols respectifs (placement automatique à plat sans superposition).
-  - Dissociation des liaisons (`O=O` et `H-H`) sur le **Plateau Central** avec placement anti-chevauchement automatique.
-  - Recombinaison magnétique de `2 H + 1 O` en molécule d'eau coudée `H₂O (104,5°)` que l'utilisateur saisit et dépose manuellement dans le **Bol Produits** (`+10 pts`).
+  - **Cassure à 2 mains (Manettes Quest 3 ou Hand Tracking)** : saisissez les deux extrémités d'une molécule `H₂` ou `O₂` avec vos **deux mains** et écartez-les → la liaison (`H-H` ou `O=O`) s'étire visuellement avec retour haptique puis se brise en plaçant directement **1 atome libre dans chaque main** !
+  - **Soudure / Liaison à 2 mains** : tenez `O` dans une main et `H` dans l'autre puis rapprochez vos mains → ils se soudent magnétiquement en un radical `O–H` relié par une liaison 3D dans votre main ; approchez un 2ᵉ atome `H` avec l'autre main pour former instantanément la molécule coudée `H₂O (104,5°)` dans votre main, prête à déposer dans le **Bol Produits** (`+10 pts`).
   - Coaching étape par étape (`[Étape 1/4]` à `[Étape 4/4]`), **Lot Auto** de démonstration, **Mode Prédiction / Quiz** avec score et série.
 - **Portail Hybride AR ↔ Centre de Recherche 3D (4 ailes)** :
   - Démarrage en **Passthrough AR** devant le portail du laboratoire.

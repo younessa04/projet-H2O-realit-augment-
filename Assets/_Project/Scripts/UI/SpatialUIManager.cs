@@ -294,15 +294,15 @@ namespace ReactifLimitant
                     }
                     else if (fH >= 2 && fO >= 1)
                     {
-                        alertBannerText.text = "[Étape 3/4] Rapprochez <b>2 atomes H</b> et <b>1 atome O</b> sur le Plateau pour assembler une molécule H<sub>2</sub>O.";
+                        alertBannerText.text = "[Étape 3/4] Rapprochez <b>1 O</b> et <b>2 H</b> à <b>2 mains</b> (ou sur le plateau) pour les souder en H<sub>2</sub>O !";
                     }
                     else if (pH2 > 0 || pO2 > 0)
                     {
-                        alertBannerText.text = "[Étape 2/4] Cliquez sur <b>Casser O<sub>2</sub>/H<sub>2</sub></b> pour rompre les liaisons et libérer les atomes.";
+                        alertBannerText.text = "[Étape 2/4] Tirez la molécule à <b>2 mains</b> pour séparer ses atomes (ou cliquez sur <b>Casser O<sub>2</sub>/H<sub>2</sub></b>).";
                     }
                     else
                     {
-                        alertBannerText.text = "[Étape 1/4] Saisissez H<sub>2</sub> et O<sub>2</sub> vers le Plateau Central (ou cliquez <b>Lot Auto</b> pour une démonstration).";
+                        alertBannerText.text = "[Étape 1/4] Saisissez H<sub>2</sub> ou O<sub>2</sub> (tirez à <b>2 mains</b> pour séparer les atomes, ou déposez sur le Plateau).";
                     }
                     break;
             }
